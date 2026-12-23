@@ -2,7 +2,7 @@
 
 # 🌐 AuraNet
 
-### A Distributed Social Platform with AI-Powered Image Analysis
+### A Distributed Social Platform with an Event-Driven Image Pipeline
 
 [![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
@@ -13,7 +13,7 @@
 [![CI](https://github.com/sasidharappalla/auranet/actions/workflows/ci.yml/badge.svg)](https://github.com/sasidharappalla/auranet/actions/workflows/ci.yml)
 
 <p align="center">
-  <strong>6 Microservices</strong> · <strong>39 API Operations + Health</strong> · <strong>Sub-200ms Latency</strong> · <strong>1,000+ Concurrent Users</strong>
+  <strong>39 API Operations</strong> · <strong>1,000 Concurrent Users</strong> · <strong>16 ms p95 Latency</strong> · <strong>Event-Driven Worker</strong>
 </p>
 
 ---
@@ -22,9 +22,9 @@
 
 ## 🎯 What is AuraNet?
 
-AuraNet is a full-stack social platform built with a **microservices architecture** that combines community engagement with AI-powered image analysis. Think Reddit meets Instagram — with an intelligent content scoring pipeline that surfaces the best content automatically.
+AuraNet is a full-stack social platform that combines communities, voting and threaded comments with an image-scoring pipeline. Think Reddit meets Instagram.
 
-The platform uses an **event-driven architecture** with RabbitMQ message queues and async Python workers to process and score images in real-time, while a time-decay hot-ranking algorithm keeps feeds fresh and engaging.
+The platform uses an **event-driven architecture** with RabbitMQ message queues and async Python workers to process images in the background, while a time-decay hot-ranking algorithm keeps feeds fresh. The scoring step is a **mock provider** that returns random scores; `analyze_image()` in [`worker/worker.py`](worker/worker.py) is where a real vision model would plug in.
 
 ## 🏗️ Architecture
 
@@ -43,7 +43,7 @@ The platform uses an **event-driven architecture** with RabbitMQ message queues 
                                                    │
               ┌─────────────┐              ┌───────▼────────┐
               │    MinIO     │◀─────────── │  Async Python  │
-              │ Object Store │              │   AI Workers   │
+              │ Object Store │              │  Image Worker  │
               └─────────────┘              └────────────────┘
 ```
 
@@ -51,22 +51,22 @@ The platform uses an **event-driven architecture** with RabbitMQ message queues 
 
 ### Backend & API
 - **39 API operations** across 12 routers, plus a service health endpoint
-- **JWT authentication** with secure token refresh flow
+- **JWT authentication** with bcrypt password hashing
 - **Community system** — create, join, manage communities with role-based access
 - **Nested comments** with recursive thread support
-- **Full-text search** across posts, communities, and users
+- **Substring search** across posts, communities, and users
 
-### AI & Content Pipeline
-- **Event-driven image scoring** via RabbitMQ message queues
-- **Async Python workers** for non-blocking AI inference
-- **Time-decay hot-ranking** using PostgreSQL materialized views
-- **Automatic content moderation** pipeline
+### Content Pipeline
+- **Event-driven image scoring** via RabbitMQ, with a mock scorer by default
+- **Separate Python worker**, so posting an image never waits for scoring
+- **Time-decay hot-ranking** in a PostgreSQL view
+- **Moderation tools** — reports, post and comment removal, locking, bans and an audit log
 
 ### Data & Infrastructure
 - **Soft-delete patterns** preserving data integrity across the platform
 - **PostgreSQL views** for computed rankings and analytics
 - **MinIO object storage** for scalable image/media handling
-- **Docker Compose** orchestrating 6 services with health checks
+- **Docker Compose** running the API, worker, frontend, PostgreSQL, RabbitMQ and MinIO
 
 ## 🚀 Quick Start
 
@@ -104,29 +104,45 @@ docker compose up --build
 | **Database** | PostgreSQL 16, SQLAlchemy (async) |
 | **Message Queue** | RabbitMQ with pika |
 | **Object Storage** | MinIO (S3-compatible) |
-| **Auth** | JWT (access + refresh tokens) |
+| **Auth** | JWT access tokens |
 | **Reverse Proxy** | Nginx |
 | **Containerization** | Docker, Docker Compose |
 
 ## 📊 Performance
 
-| Metric | Value |
-|--------|-------|
-| API Response (p95) | < 200ms |
-| Concurrent Users | 1,000+ |
-| Service Uptime | 99%+ |
-| API Operations | 39 + health |
-| Microservices | 6 |
+Measured with 1,000 users active at once (each pausing about a second between
+actions) on a site with 10,000 posts, 226,000 votes and 50,000 comments. The
+traffic is mostly feed reads, plus opening posts, searching, voting and commenting.
 
-The performance values above are project-reported results. A reproducible k6
-scenario encodes the stated 1,000-user and p95 targets:
+| | Before | After |
+|---|---|---|
+| Response time, p95 | 12.0 s | **16 ms** |
+| Response time, median | 4.2 s | **5 ms** |
+| Failed requests | 139 of 8,493 | **0 of 54,173** |
+| Requests per second | 134 | **931** |
+
+The first load test exposed four problems, all fixed:
+
+- **Feed:** every page view re-counted every vote and comment on the site. The
+  counts now run only for the 25 posts on the page.
+- **Connections:** the four API processes could open 120 database connections, more
+  than the 100 Postgres allows.
+- **Votes:** people voting at the same moment could overwrite each other, leaving 16
+  of 20 test posts with a wrong score. Votes on a post now take turns.
+- **Comments:** building a thread compared every comment with every other one. It now
+  takes a single pass.
+
+At 2,500 users nothing failed, but p95 rose to 2.3 s, so that is past its limit.
+
+"After" is the middle of three runs. Everything, including the load generator, ran in
+one 10-CPU, 12 GB Docker VM on an Apple M5 Pro laptop, so this is a local result, not
+a production one. To reproduce it on a fresh stack with [k6](https://k6.io):
 
 ```bash
-BASE_URL=http://localhost:8000 k6 run benchmarks/load.js
+docker compose -f docker-compose.prod.yml up --build -d
+docker compose -f docker-compose.prod.yml exec -T db psql -U auranet -d auranet < benchmarks/seed.sql
+BASE_URL=http://localhost k6 run benchmarks/load.js
 ```
-
-Commit the generated k6 summary alongside the environment details before using
-these figures as independently reproducible benchmark evidence.
 
 ## 📁 Project Structure
 
@@ -150,7 +166,7 @@ auranet/
 │   ├── package-lock.json
 │   └── Dockerfile
 ├── worker/                   # RabbitMQ image-analysis consumer
-├── benchmarks/load.js       # Reproducible k6 performance scenario
+├── benchmarks/              # k6 load test and its sample data
 ├── nginx/
 │   └── nginx.conf
 ├── .github/workflows/ci.yml
@@ -167,7 +183,7 @@ python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 ruff check app tests
-pytest
+pytest   # set TEST_DATABASE_URL to a Postgres loaded with init.sql to run the database tests too
 
 # Frontend
 cd ../frontend
