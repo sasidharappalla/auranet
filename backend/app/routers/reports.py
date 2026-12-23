@@ -1,16 +1,18 @@
 """Report and content moderation endpoints."""
 
-from datetime import datetime, timezone
 from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.database import get_db
-from app.models import Report, User, Post, Comment, CommunityMember, ModAction
-from app.schemas import ReportCreate, ReportResponse, ModActionCreate, ModActionResponse
+from app.models import Report, User, Post, Comment, Community, CommunityMember, ModAction
+from app.schemas import (
+    ModActionCreate, ModActionResponse, ReportCreate, ReportedItem, ReportResponse,
+)
 from app.auth import get_current_user
 
 router = APIRouter(prefix="/api", tags=["reports", "moderation"])
@@ -34,20 +36,37 @@ USER_ACTIONS = {
 }
 
 
-async def _require_moderator(db: AsyncSession, user: User, community_id: UUID | None) -> None:
-    """Allow site staff, or the owner and moderators of this community."""
+async def _moderated_communities(db: AsyncSession, user: User) -> list[UUID] | None:
+    """The communities this user owns or moderates. None means all of them (site staff)."""
     if user.role in STAFF_ROLES:
-        return
-    if community_id:
-        role = await db.scalar(
-            select(CommunityMember.role).where(
-                CommunityMember.user_id == user.id,
-                CommunityMember.community_id == community_id,
-            )
+        return None
+    result = await db.scalars(
+        select(CommunityMember.community_id).where(
+            CommunityMember.user_id == user.id,
+            CommunityMember.role.in_(("owner", "moderator")),
         )
-        if role in ("owner", "moderator"):
-            return
-    raise HTTPException(status_code=403, detail="Not authorized")
+    )
+    return list(result)
+
+
+async def _require_moderator(db: AsyncSession, user: User, community_id: UUID | None) -> None:
+    """Allow moderators of this community. With no community, allow only site staff."""
+    allowed = await _moderated_communities(db, user)
+    if allowed is not None and community_id not in allowed:
+        raise HTTPException(status_code=403, detail="Not authorized")
+
+
+async def _communities_to_list(
+    db: AsyncSession, user: User, community_id: UUID | None
+) -> list[UUID] | None:
+    """The community asked for, or every one the user moderates. None means no limit."""
+    if community_id:
+        await _require_moderator(db, user, community_id)
+        return [community_id]
+    allowed = await _moderated_communities(db, user)
+    if allowed == []:
+        raise HTTPException(status_code=403, detail="You don't moderate any communities")
+    return allowed
 
 
 async def _find(db: AsyncSession, model: type, target_id: UUID | None):
@@ -55,6 +74,24 @@ async def _find(db: AsyncSession, model: type, target_id: UUID | None):
     if target is None:
         raise HTTPException(status_code=404, detail=f"{model.__name__} not found")
     return target
+
+
+async def _close_reports(
+    db: AsyncSession,
+    user: User,
+    outcome: str,
+    post_id: UUID | None = None,
+    comment_id: UUID | None = None,
+    reported_user: UUID | None = None,
+) -> None:
+    """One decision closes every open report about the same post, comment or user."""
+    await db.execute(
+        update(Report)
+        .filter_by(
+            status="pending", post_id=post_id, comment_id=comment_id, reported_user=reported_user
+        )
+        .values(status=outcome, reviewed_by=user.id, reviewed_at=func.now())
+    )
 
 
 # ── Reports ────────────────────────────────────────────────
@@ -65,35 +102,40 @@ async def create_report(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Submit a report for a post, comment, or user."""
-    if not payload.post_id and not payload.comment_id and not payload.reported_user:
-        raise HTTPException(status_code=400, detail="Must report a post, comment, or user")
-
-    # Validate targets exist
+    """Report one post, comment, or user."""
+    target = {
+        "post_id": payload.post_id,
+        "comment_id": payload.comment_id,
+        "reported_user": payload.reported_user,
+    }
+    if sum(value is not None for value in target.values()) != 1:
+        raise HTTPException(status_code=400, detail="Report one post, comment, or user")
     if payload.post_id:
-        result = await db.execute(select(Post).where(Post.id == payload.post_id))
-        if not result.scalar_one_or_none():
-            raise HTTPException(status_code=404, detail="Post not found")
+        await _find(db, Post, payload.post_id)
+    elif payload.comment_id:
+        await _find(db, Comment, payload.comment_id)
+    else:
+        await _find(db, User, payload.reported_user)
 
-    if payload.comment_id:
-        result = await db.execute(select(Comment).where(Comment.id == payload.comment_id))
-        if not result.scalar_one_or_none():
-            raise HTTPException(status_code=404, detail="Comment not found")
+    # The queue puts the most reported content first, so one person counts once.
+    duplicate = select(Report.id).filter_by(
+        reporter_id=current_user.id, status="pending", **target
+    )
+    if await db.scalar(duplicate):
+        raise HTTPException(status_code=409, detail="You already reported this")
 
     report = Report(
         reporter_id=current_user.id,
-        post_id=payload.post_id,
-        comment_id=payload.comment_id,
-        reported_user=payload.reported_user,
         reason=payload.reason,
         description=payload.description,
+        **target,
     )
     db.add(report)
     await db.flush()
     return ReportResponse.model_validate(report)
 
 
-@router.get("/reports", response_model=list[ReportResponse])
+@router.get("/reports", response_model=list[ReportedItem])
 async def list_reports(
     community_id: UUID | None = None,
     status_filter: str = "pending",
@@ -101,22 +143,56 @@ async def list_reports(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List reports (mod-only). Optionally filter by community."""
-    await _require_moderator(db, current_user, community_id)
+    """The review queue (mod-only): what was reported, most reported first.
 
-    query = select(Report).where(Report.status == status_filter)
-    if community_id:
-        # A reported comment belongs to the community of its post.
-        query = (
-            query.outerjoin(Comment, Report.comment_id == Comment.id)
-            .join(Post, Post.id == func.coalesce(Comment.post_id, Report.post_id))
-            .where(Post.community_id == community_id)
+    Reports about the same thing are grouped. Without a community, it covers
+    every community the user moderates.
+    """
+    communities = await _communities_to_list(db, current_user, community_id)
+
+    # A reported comment belongs to the community of its post.
+    query = (
+        select(
+            func.array_agg(Report.id).label("report_ids"),
+            func.array_agg(Report.reason).label("reasons"),
+            func.array_agg(Report.description).label("notes"),
+            func.min(Report.created_at).label("first_reported_at"),
+            Post.id.label("post_id"),
+            Comment.id.label("comment_id"),
+            Community.name.label("community_name"),
+            Post.title.label("post_title"),
+            func.coalesce(Comment.content, Post.body).label("content"),
+            func.coalesce(Post.is_locked, False).label("is_locked"),
+            User.id.label("author_id"),
+            User.username.label("author_username"),
         )
-    query = query.order_by(Report.created_at.desc()).limit(limit)
+        .select_from(Report)
+        .outerjoin(Comment, Comment.id == Report.comment_id)
+        .outerjoin(Post, Post.id == func.coalesce(Comment.post_id, Report.post_id))
+        .outerjoin(Community, Community.id == Post.community_id)
+        .join(User, User.id == func.coalesce(Comment.user_id, Post.user_id, Report.reported_user))
+        .where(
+            Report.status == status_filter,
+            # Content its author already deleted needs no review.
+            func.coalesce(Post.is_deleted, False) == False,
+            func.coalesce(Comment.is_deleted, False) == False,
+        )
+        .group_by(Post.id, Comment.id, Community.id, User.id)
+        .order_by(func.count().desc(), func.min(Report.created_at))
+        .limit(limit)
+    )
+    if communities is not None:
+        query = query.where(Post.community_id.in_(communities))
 
     result = await db.execute(query)
-    reports = result.scalars().all()
-    return [ReportResponse.model_validate(r) for r in reports]
+    return [
+        ReportedItem(
+            **{**row, "notes": [note for note in row["notes"] if note]},
+            report_id=row["report_ids"][0],
+            report_count=len(row["report_ids"]),
+        )
+        for row in result.mappings()
+    ]
 
 
 @router.put("/reports/{report_id}/resolve")
@@ -126,7 +202,7 @@ async def resolve_report(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Resolve a report (mod-only)."""
+    """Close a report and any others about the same thing (mod-only)."""
     report = await _find(db, Report, report_id)
     post_id = report.post_id
     if report.comment_id:
@@ -134,10 +210,14 @@ async def resolve_report(
     community_id = (await _find(db, Post, post_id)).community_id if post_id else None
     await _require_moderator(db, current_user, community_id)
 
-    report.status = action
-    report.reviewed_by = current_user.id
-    report.reviewed_at = datetime.now(timezone.utc)
-    await db.flush()
+    await _close_reports(
+        db,
+        current_user,
+        action,
+        post_id=report.post_id,
+        comment_id=report.comment_id,
+        reported_user=report.reported_user,
+    )
     return {"message": f"Report {action}"}
 
 
@@ -160,13 +240,16 @@ async def create_mod_action(
         target = await _find(db, Post, payload.target_post)
         community_id = target.community_id
         field, value = POST_ACTIONS[action]
+        logged, reported = {"target_post": target.id}, {"post_id": target.id}
     elif action in COMMENT_ACTIONS:
         target = await _find(db, Comment, payload.target_comment)
         community_id = (await _find(db, Post, target.post_id)).community_id
         field, value = COMMENT_ACTIONS[action]
+        logged, reported = {"target_comment": target.id}, {"comment_id": target.id}
     else:
         target = await _find(db, User, payload.target_user)
         field, value = USER_ACTIONS[action]
+        logged, reported = {"target_user": target.id}, {"reported_user": target.id}
 
     await _require_moderator(db, current_user, community_id)
     if action == "ban_user" and target.role in STAFF_ROLES:
@@ -175,15 +258,15 @@ async def create_mod_action(
     setattr(target, field, value)
     if action == "remove_comment":
         target.content = "[removed by moderator]"
+    if action in ("remove_post", "remove_comment", "ban_user"):
+        await _close_reports(db, current_user, "resolved", **reported)
 
     mod_action = ModAction(
         moderator_id=current_user.id,
         community_id=community_id,
-        action_type=payload.action_type,
-        target_post=payload.target_post,
-        target_comment=payload.target_comment,
-        target_user=payload.target_user,
+        action_type=action,
         reason=payload.reason,
+        **logged,
     )
     db.add(mod_action)
     await db.flush()
@@ -197,14 +280,38 @@ async def list_mod_actions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List the moderation audit log (mod-only)."""
-    await _require_moderator(db, current_user, community_id)
+    """The audit log (mod-only), newest first.
 
-    query = select(ModAction)
-    if community_id:
-        query = query.where(ModAction.community_id == community_id)
-    query = query.order_by(ModAction.created_at.desc()).limit(limit)
+    Without a community, it covers every community the user moderates.
+    """
+    communities = await _communities_to_list(db, current_user, community_id)
 
-    result = await db.execute(query)
-    actions = result.scalars().all()
-    return [ModActionResponse.model_validate(a) for a in actions]
+    moderator, target = aliased(User), aliased(User)
+    query = (
+        select(
+            ModAction,
+            moderator.username.label("moderator_username"),
+            target.username.label("target_username"),
+            Community.name.label("community_name"),
+            Post.title.label("post_title"),
+        )
+        .join(moderator, moderator.id == ModAction.moderator_id)
+        .outerjoin(Community, Community.id == ModAction.community_id)
+        .outerjoin(Comment, Comment.id == ModAction.target_comment)
+        .outerjoin(Post, Post.id == func.coalesce(ModAction.target_post, Comment.post_id))
+        .outerjoin(
+            target,
+            target.id == func.coalesce(ModAction.target_user, Comment.user_id, Post.user_id),
+        )
+        .order_by(ModAction.created_at.desc())
+        .limit(limit)
+    )
+    if communities is not None:
+        query = query.where(ModAction.community_id.in_(communities))
+
+    entries = []
+    for row in (await db.execute(query)).mappings():
+        names = dict(row)
+        action = names.pop("ModAction")
+        entries.append(ModActionResponse.model_validate(action).model_copy(update=names))
+    return entries

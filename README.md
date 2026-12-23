@@ -60,13 +60,25 @@ The platform uses an **event-driven architecture** with RabbitMQ message queues 
 - **Event-driven image scoring** via RabbitMQ, with a mock scorer by default
 - **Separate Python worker**, so posting an image never waits for scoring
 - **Time-decay hot-ranking** in a PostgreSQL view
-- **Moderation API** — anyone can report a post or comment; community owners and moderators remove, lock and pin content in their own community; site staff can ban accounts; every action goes in an audit log
+- **Moderation** — report button, review queue, thread locks, bans and an audit log, all limited by role
 
 ### Data & Infrastructure
 - **Soft-delete patterns** preserving data integrity across the platform
 - **PostgreSQL views** for computed rankings and analytics
 - **MinIO object storage** for scalable image/media handling
 - **Docker Compose** running the API, worker, frontend, PostgreSQL, RabbitMQ and MinIO
+
+## 🛡️ Moderation
+
+![The review queue, with a spam post reported three times and a rude comment](docs/moderation.png)
+
+Anyone signed in can report a post or comment. Reports about the same thing are grouped, and the community's owner and moderators see the most reported first. They can remove it, lock the thread, or keep it. Site staff see every community and can also ban accounts. Every action goes in a log, where locks and bans can be undone.
+
+To try it, sign up, create a community from your user menu, and report a post in it from a second account. To make an account site staff:
+
+```bash
+docker compose exec db psql -U auranet -d auranet -c "UPDATE users SET role = 'admin' WHERE username = 'you'"
+```
 
 ## 🚀 Quick Start
 
@@ -167,6 +179,7 @@ auranet/
 │   └── Dockerfile
 ├── worker/                   # RabbitMQ image-analysis consumer
 ├── benchmarks/              # k6 load test and its sample data
+├── docs/                    # README images
 ├── nginx/
 │   └── nginx.conf
 ├── .github/workflows/ci.yml

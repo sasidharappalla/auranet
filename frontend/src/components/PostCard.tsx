@@ -5,9 +5,10 @@ import dayjs from "dayjs";
 import relativeTime from "dayjs/plugin/relativeTime";
 import {
   ArrowBigUp, ArrowBigDown, MessageSquare, Zap,
-  Share2, Bookmark, MoreHorizontal, Award, Users
+  Share2, Bookmark, Award, Users, Lock
 } from "lucide-react";
 import { voteOnPost } from "@/lib/api";
+import ReportButton from "@/components/ReportButton";
 import { useState } from "react";
 
 dayjs.extend(relativeTime);
@@ -19,6 +20,7 @@ interface Post {
   image_url: string | null;
   ai_roast: { aura_score: number; roast: string; tags?: string[] } | null;
   score: number;
+  is_locked: boolean;
   created_at: string;
   author_username: string;
   community_name: string;
@@ -83,6 +85,11 @@ export default function PostCard({ post }: { post: Post }) {
         <span className="text-[11px] text-aura-muted">
           Posted by u/{post.author_username} {dayjs(post.created_at).fromNow()}
         </span>
+        {post.is_locked && (
+          <span className="flex items-center gap-1 text-[11px] font-medium text-aura-gold">
+            <Lock className="w-3 h-3" /> Locked
+          </span>
+        )}
         {post.ai_roast && (
           <div className="ml-auto">
             <AuraScoreBadge score={post.ai_roast.aura_score} />
@@ -169,7 +176,7 @@ export default function PostCard({ post }: { post: Post }) {
           )}
 
           {/* Action bar */}
-          <div className="flex items-center gap-1 -ml-2">
+          <div className="flex flex-wrap items-center gap-1 -ml-2">
             <Link
               href={`/post/${post.id}`}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-aura-muted hover:bg-aura-bg hover:text-aura-text transition"
@@ -186,9 +193,11 @@ export default function PostCard({ post }: { post: Post }) {
             <button className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium text-aura-muted hover:bg-aura-bg hover:text-aura-text transition">
               <Bookmark className="w-4 h-4" /> Save
             </button>
-            <button className="p-1.5 rounded-full text-aura-muted hover:bg-aura-bg hover:text-aura-text transition">
-              <MoreHorizontal className="w-4 h-4" />
-            </button>
+            <ReportButton
+              target={{ post_id: post.id }}
+              author={post.author_username}
+              className="gap-1.5 px-3 py-1.5 rounded-full"
+            />
           </div>
         </div>
       </div>

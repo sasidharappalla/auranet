@@ -24,6 +24,13 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+/** The reason the API gave for refusing a request. */
+export function errorMessage(err: any): string {
+  const detail = err.response?.data?.detail;
+  if (Array.isArray(detail)) return detail.map((e: any) => e.msg).join(", ");
+  return typeof detail === "string" ? detail : "Something went wrong. Please try again.";
+}
+
 // ── Auth ──────────────────────────────────────────────────
 
 export async function register(username: string, email: string, password: string) {
@@ -80,6 +87,11 @@ export async function getCommunities() {
 
 export async function getCommunity(name: string) {
   const { data } = await api.get(`/api/communities/${name}`);
+  return data;
+}
+
+export async function createCommunity(name: string, description: string) {
+  const { data } = await api.post("/api/communities/", { name, description });
   return data;
 }
 
@@ -234,7 +246,24 @@ export async function createReport(payload: {
   return data;
 }
 
+export async function getReviewQueue() {
+  const { data } = await api.get("/api/reports");
+  return data;
+}
+
+export async function dismissReport(reportId: string) {
+  const { data } = await api.put(`/api/reports/${reportId}/resolve`, null, {
+    params: { action: "dismissed" },
+  });
+  return data;
+}
+
 // ── Mod Actions ───────────────────────────────────────────
+
+export async function getModLog() {
+  const { data } = await api.get("/api/mod/actions");
+  return data;
+}
 
 export async function createModAction(payload: {
   action_type: string;

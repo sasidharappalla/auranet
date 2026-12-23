@@ -6,6 +6,7 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import { MessageSquare, ArrowBigUp, ArrowBigDown, ChevronDown, ChevronUp } from "lucide-react";
 import { createComment } from "@/lib/api";
 import { useAuth } from "@/lib/auth-context";
+import ReportButton from "@/components/ReportButton";
 
 dayjs.extend(relativeTime);
 
@@ -15,6 +16,7 @@ interface Comment {
   user_id: string;
   parent_comment_id: string | null;
   content: string;
+  is_deleted: boolean;
   created_at: string;
   author_username: string;
   replies: Comment[];
@@ -29,7 +31,7 @@ const DEPTH_COLORS = [
   "border-pink-500/40",
 ];
 
-function CommentNode({ comment, postId, depth = 0 }: { comment: Comment; postId: string; depth?: number }) {
+function CommentNode({ comment, postId, locked, depth = 0 }: { comment: Comment; postId: string; locked: boolean; depth?: number }) {
   const { user } = useAuth();
   const [showReply, setShowReply] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
@@ -88,13 +90,21 @@ function CommentNode({ comment, postId, depth = 0 }: { comment: Comment; postId:
                   <ArrowBigDown className="w-4 h-4" />
                 </button>
 
-                {user && (
+                {user && !locked && (
                   <button
                     onClick={() => setShowReply(!showReply)}
                     className="flex items-center gap-1 ml-1 px-2 py-1 rounded text-xs font-medium text-aura-muted hover:bg-aura-bg hover:text-aura-text transition"
                   >
                     <MessageSquare className="w-3.5 h-3.5" /> Reply
                   </button>
+                )}
+
+                {!comment.is_deleted && (
+                  <ReportButton
+                    target={{ comment_id: comment.id }}
+                    author={comment.author_username}
+                    className="gap-1 px-2 py-1 rounded"
+                  />
                 )}
               </div>
 
@@ -132,7 +142,7 @@ function CommentNode({ comment, postId, depth = 0 }: { comment: Comment; postId:
             {replies.length > 0 && (
               <div className="ml-4">
                 {replies.map((reply) => (
-                  <CommentNode key={reply.id} comment={reply} postId={postId} depth={depth + 1} />
+                  <CommentNode key={reply.id} comment={reply} postId={postId} locked={locked} depth={depth + 1} />
                 ))}
               </div>
             )}
@@ -149,17 +159,17 @@ function CommentNode({ comment, postId, depth = 0 }: { comment: Comment; postId:
   );
 }
 
-export default function CommentTree({ comments, postId }: { comments: Comment[]; postId: string }) {
+export default function CommentTree({ comments, postId, locked }: { comments: Comment[]; postId: string; locked: boolean }) {
   return (
     <div>
       {comments.length === 0 ? (
         <div className="text-center py-8">
           <MessageSquare className="w-8 h-8 text-aura-muted mx-auto mb-2" />
-          <p className="text-aura-muted text-sm">No comments yet. Start the conversation!</p>
+          <p className="text-aura-muted text-sm">No comments yet.{!locked && " Start the conversation!"}</p>
         </div>
       ) : (
         comments.map((comment) => (
-          <CommentNode key={comment.id} comment={comment} postId={postId} depth={0} />
+          <CommentNode key={comment.id} comment={comment} postId={postId} locked={locked} depth={0} />
         ))
       )}
     </div>

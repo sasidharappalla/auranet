@@ -75,7 +75,7 @@ class PasswordChangeRequest(BaseModel):
 
 
 class CommunityCreate(BaseModel):
-    name: str = Field(..., min_length=2, max_length=50)
+    name: str = Field(..., min_length=2, max_length=50, pattern=r"^[A-Za-z0-9_]+$")
     description: str = ""
     is_private: bool = False
 
@@ -250,6 +250,24 @@ class ReportResponse(BaseModel):
     created_at: datetime
 
 
+class ReportedItem(BaseModel):
+    """One reported post, comment, or user, with what a moderator needs to decide."""
+
+    report_id: UUID  # closing this report closes the others about the same thing
+    report_count: int
+    reasons: list[str]
+    notes: list[str]
+    first_reported_at: datetime
+    post_id: Optional[UUID] = None  # for a comment, the post it is on
+    comment_id: Optional[UUID] = None
+    community_name: Optional[str] = None
+    post_title: Optional[str] = None
+    content: Optional[str] = None
+    is_locked: bool = False
+    author_id: UUID
+    author_username: str
+
+
 # ── Mod Actions ────────────────────────────────────────────
 
 
@@ -276,6 +294,11 @@ class ModActionResponse(BaseModel):
     target_user: Optional[UUID] = None
     reason: str
     created_at: datetime
+    # Filled in by the audit log
+    moderator_username: Optional[str] = None
+    target_username: Optional[str] = None  # who was banned, or who wrote the content
+    community_name: Optional[str] = None
+    post_title: Optional[str] = None
 
 
 # ── Search ─────────────────────────────────────────────────

@@ -7,7 +7,7 @@ import { useAuth } from "@/lib/auth-context";
 import PostCard from "@/components/PostCard";
 import CommentTree from "@/components/CommentTree";
 import Link from "next/link";
-import { MessageSquare, ArrowLeft, Users } from "lucide-react";
+import { MessageSquare, ArrowLeft, Users, Lock } from "lucide-react";
 
 export default function PostDetailPage() {
   const { id } = useParams();
@@ -74,56 +74,62 @@ export default function PostDetailPage() {
         {/* Comment section */}
         <div className="mt-3 bg-aura-card border border-aura-border rounded-xl">
           {/* Comment input */}
-          <div className="p-4 border-b border-aura-border">
-            <p className="text-xs text-aura-muted mb-2">
-              Comment as{" "}
-              {user ? (
-                <span className="text-aura-purple font-medium">u/{user.username}</span>
-              ) : (
-                <Link href="/auth" className="text-aura-purple hover:underline">Sign in</Link>
-              )}
+          {post.is_locked ? (
+            <p className="flex items-center gap-2 p-4 border-b border-aura-border text-sm text-aura-muted">
+              <Lock className="w-4 h-4 text-aura-gold" /> A moderator locked this thread, so new comments are off.
             </p>
+          ) : (
+            <div className="p-4 border-b border-aura-border">
+              <p className="text-xs text-aura-muted mb-2">
+                Comment as{" "}
+                {user ? (
+                  <span className="text-aura-purple font-medium">u/{user.username}</span>
+                ) : (
+                  <Link href="/auth" className="text-aura-purple hover:underline">Sign in</Link>
+                )}
+              </p>
 
-            {user ? (
-              <>
-                <textarea
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="What are your thoughts?"
-                  rows={4}
-                  className="w-full bg-aura-bg border border-aura-border rounded-lg px-4 py-3 text-sm text-aura-text
-                    placeholder:text-aura-muted focus:border-aura-purple outline-none resize-none transition"
-                />
-                <div className="flex justify-end mt-2">
-                  <button
-                    onClick={handleComment}
-                    disabled={!commentText.trim() || submitting}
-                    className="px-6 py-2 bg-aura-purple rounded-full text-sm font-semibold hover:brightness-110 transition disabled:opacity-50"
-                  >
-                    {submitting ? "Posting..." : "Comment"}
-                  </button>
+              {user ? (
+                <>
+                  <textarea
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="What are your thoughts?"
+                    rows={4}
+                    className="w-full bg-aura-bg border border-aura-border rounded-lg px-4 py-3 text-sm text-aura-text
+                      placeholder:text-aura-muted focus:border-aura-purple outline-none resize-none transition"
+                  />
+                  <div className="flex justify-end mt-2">
+                    <button
+                      onClick={handleComment}
+                      disabled={!commentText.trim() || submitting}
+                      className="px-6 py-2 bg-aura-purple rounded-full text-sm font-semibold hover:brightness-110 transition disabled:opacity-50"
+                    >
+                      {submitting ? "Posting..." : "Comment"}
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="bg-aura-bg border border-aura-border rounded-lg p-6 text-center">
+                  <p className="text-sm text-aura-muted mb-3">Log in or sign up to leave a comment</p>
+                  <div className="flex gap-2 justify-center">
+                    <Link
+                      href="/auth"
+                      className="px-6 py-2 border border-aura-purple text-aura-purple rounded-full text-sm font-medium hover:bg-aura-purple/10 transition"
+                    >
+                      Log In
+                    </Link>
+                    <Link
+                      href="/auth"
+                      className="px-6 py-2 bg-aura-purple rounded-full text-sm font-medium hover:brightness-110 transition"
+                    >
+                      Sign Up
+                    </Link>
+                  </div>
                 </div>
-              </>
-            ) : (
-              <div className="bg-aura-bg border border-aura-border rounded-lg p-6 text-center">
-                <p className="text-sm text-aura-muted mb-3">Log in or sign up to leave a comment</p>
-                <div className="flex gap-2 justify-center">
-                  <Link
-                    href="/auth"
-                    className="px-6 py-2 border border-aura-purple text-aura-purple rounded-full text-sm font-medium hover:bg-aura-purple/10 transition"
-                  >
-                    Log In
-                  </Link>
-                  <Link
-                    href="/auth"
-                    className="px-6 py-2 bg-aura-purple rounded-full text-sm font-medium hover:brightness-110 transition"
-                  >
-                    Sign Up
-                  </Link>
-                </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
+          )}
 
           {/* Comments header */}
           <div className="flex items-center gap-2 px-4 py-3 border-b border-aura-border">
@@ -133,7 +139,7 @@ export default function PostDetailPage() {
 
           {/* Comment tree */}
           <div className="p-4">
-            <CommentTree comments={comments} postId={id as string} />
+            <CommentTree comments={comments} postId={id as string} locked={post.is_locked} />
           </div>
         </div>
       </div>

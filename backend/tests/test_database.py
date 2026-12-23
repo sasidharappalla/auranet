@@ -178,30 +178,99 @@ def test_only_moderators_of_the_community_can_moderate() -> None:
     run(scenario)
 
 
-def test_reports_reach_the_moderators_of_the_community() -> None:
+async def report(
+    client: httpx.AsyncClient, headers: dict[str, str], reason: str, **target: str
+) -> int:
+    body = {"reason": reason, **target}
+    return (await client.post("/api/reports", json=body, headers=headers)).status_code
+
+
+def test_review_queue_groups_reports_and_closes_them_together() -> None:
     async def scenario(client: httpx.AsyncClient) -> None:
-        owner, author, reader = [await register(client) for _ in range(3)]
+        owner, author, first, second = [await register(client) for _ in range(4)]
         community = await create_community(client, owner)
         post = await create_post(client, author, community)
         comment = (
             await client.post(
-                f"/api/posts/{post}/comments/", json={"content": "Spam"}, headers=author
+                f"/api/posts/{post}/comments/", json={"content": "Rude"}, headers=author
             )
         ).json()["id"]
-        for target in ({"post_id": post}, {"comment_id": comment}):
-            body = {"reason": "spam", **target}
-            assert (await client.post("/api/reports", json=body, headers=reader)).status_code == 201
+        assert await report(client, first, "spam", post_id=post) == 201
+        assert await report(client, first, "spam", post_id=post) == 409  # one person, one report
+        assert await report(client, second, "hate", post_id=post) == 201
+        assert await report(client, second, "other", comment_id=comment) == 201
+        assert await report(client, second, "other", post_id=post, comment_id=comment) == 400
 
-        queue = f"/api/reports?community_id={community}"
-        assert (await client.get(queue, headers=reader)).status_code == 403
-        reports = (await client.get(queue, headers=owner)).json()
-        assert {(r["post_id"], r["comment_id"]) for r in reports} == {(post, None), (None, comment)}
+        # The most reported comes first, with what a moderator needs to decide.
+        assert (await client.get("/api/reports", headers=first)).status_code == 403
+        items = (await client.get("/api/reports", headers=owner)).json()
+        assert [(i["post_id"], i["comment_id"], sorted(i["reasons"])) for i in items] == [
+            (post, None, ["hate", "spam"]),
+            (post, comment, ["other"]),
+        ]
+        assert items[1]["content"] == "Rude"
+        username = (await client.get("/api/users/me", headers=author)).json()["username"]
+        assert items[1]["author_username"] == username
 
-        for report in reports:
-            url = f"/api/reports/{report['id']}/resolve?action=resolved"
-            assert (await client.put(url, headers=reader)).status_code == 403
-            assert (await client.put(url, headers=owner)).status_code == 200
-        assert (await client.get(queue, headers=owner)).json() == []
+        # Dismissing one report closes both about the post.
+        url = f"/api/reports/{items[0]['report_id']}/resolve?action=dismissed"
+        assert (await client.put(url, headers=first)).status_code == 403
+        assert (await client.put(url, headers=owner)).status_code == 200
+        # Removing the comment closes the report about it.
+        assert await moderate(client, owner, "remove_comment", target_comment=comment) == 201
+        assert (await client.get("/api/reports", headers=owner)).json() == []
+        async with engine.connect() as connection:
+            rows = await connection.execute(
+                text(
+                    "SELECT status, count(*) FROM reports"
+                    " WHERE post_id = :post OR comment_id = :comment GROUP BY status"
+                ),
+                {"post": post, "comment": comment},
+            )
+            assert dict(rows.all()) == {"dismissed": 2, "resolved": 1}
+
+    run(scenario)
+
+
+def test_moderators_see_only_their_own_communities() -> None:
+    async def scenario(client: httpx.AsyncClient) -> None:
+        owner, other_owner, author, reader = [await register(client) for _ in range(4)]
+        mine, theirs = [await create_community(client, h) for h in (owner, other_owner)]
+        my_post, their_post, deleted = [
+            await create_post(client, author, c) for c in (mine, theirs, mine)
+        ]
+        for post in (my_post, their_post, deleted):
+            assert await report(client, reader, "spam", post_id=post) == 201
+        await client.delete(f"/api/posts/{deleted}", headers=author)
+
+        async def queue(headers: dict[str, str]) -> list[str]:
+            return [i["post_id"] for i in (await client.get("/api/reports", headers=headers)).json()]
+
+        # Content its author already deleted needs no review.
+        assert await queue(owner) == [my_post]
+        assert await queue(other_owner) == [their_post]
+        url = f"/api/reports?community_id={theirs}"
+        assert (await client.get(url, headers=owner)).status_code == 403
+
+        assert await moderate(client, owner, "lock_post", target_post=my_post) == 201
+        assert (await client.get("/api/mod/actions", headers=other_owner)).json() == []
+        entry = (await client.get("/api/mod/actions", headers=owner)).json()[0]
+        names = [
+            (await client.get("/api/users/me", headers=h)).json()["username"]
+            for h in (owner, author)
+        ]
+        assert [entry["moderator_username"], entry["target_username"]] == names
+        assert entry["post_title"].startswith("Post ")
+
+    run(scenario)
+
+
+def test_community_names_work_in_a_url() -> None:
+    async def scenario(client: httpx.AsyncClient) -> None:
+        headers = await register(client)
+        for name in ("a/b", "two words", "x"):
+            response = await client.post("/api/communities/", json={"name": name}, headers=headers)
+            assert response.status_code == 422
 
     run(scenario)
 

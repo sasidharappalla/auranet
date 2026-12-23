@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useAuth } from "@/lib/auth-context";
 import {
   Sparkles, LogOut, LogIn, Plus, Search,
-  Bell, Home, Compass, ChevronDown, User
+  Bell, Home, Compass, ChevronDown, User, Users, Shield
 } from "lucide-react";
 import { useState } from "react";
 
@@ -123,6 +123,20 @@ export default function Navbar() {
                           onClick={() => setShowUserMenu(false)}
                         >
                           <User className="w-4 h-4 text-aura-muted" /> Profile
+                        </Link>
+                        <Link
+                          href="/moderation"
+                          className="flex items-center gap-3 px-4 py-2 text-sm text-aura-text hover:bg-aura-bg transition"
+                          onClick={() => setShowUserMenu(false)}
+                        >
+                          <Shield className="w-4 h-4 text-aura-muted" /> Moderation
+                        </Link>
+                        <Link
+                          href="/communities/create"
+                          className="flex items-center gap-3 px-4 py-2 text-sm text-aura-text hover:bg-aura-bg transition"
+                          onClick={() => setShowUserMenu(false)}
+                        >
+                          <Users className="w-4 h-4 text-aura-muted" /> Create community
                         </Link>
                       </div>
                       <div className="border-t border-aura-border pt-1">
