@@ -185,7 +185,7 @@ CREATE TABLE mod_actions (
     action_type    VARCHAR(30) NOT NULL CHECK (action_type IN (
         'remove_post', 'lock_post', 'unlock_post', 'pin_post',
         'remove_comment', 'lock_comment', 'ban_user', 'unban_user',
-        'warn_user', 'edit_rules'
+        'keep_post', 'keep_comment', 'keep_user', 'warn_user', 'edit_rules'
     )),
     target_post    UUID REFERENCES posts(id) ON DELETE SET NULL,
     target_comment UUID REFERENCES comments(id) ON DELETE SET NULL,

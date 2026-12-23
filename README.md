@@ -96,7 +96,8 @@ cd auranet
 # Create local-only credentials and replace every placeholder value
 cp .env.example .env
 
-# Start all services
+# Start all services (after an update, run "docker compose down -v" first: it
+# deletes the old data so the new schema can load)
 docker compose up --build
 
 # The app will be available at:

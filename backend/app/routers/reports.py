@@ -83,15 +83,16 @@ async def _close_reports(
     post_id: UUID | None = None,
     comment_id: UUID | None = None,
     reported_user: UUID | None = None,
-) -> None:
-    """One decision closes every open report about the same post, comment or user."""
-    await db.execute(
+) -> int:
+    """Close every open report about the same post, comment or user. Returns how many."""
+    result = await db.execute(
         update(Report)
         .filter_by(
             status="pending", post_id=post_id, comment_id=comment_id, reported_user=reported_user
         )
         .values(status=outcome, reviewed_by=user.id, reviewed_at=func.now())
     )
+    return result.rowcount
 
 
 # ── Reports ────────────────────────────────────────────────
@@ -199,10 +200,11 @@ async def list_reports(
 async def resolve_report(
     report_id: UUID,
     action: Literal["resolved", "dismissed"] = "dismissed",
+    reason: str = "",
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Close a report and any others about the same thing (mod-only)."""
+    """Keep what was reported, and close every report about it (mod-only)."""
     report = await _find(db, Report, report_id)
     post_id = report.post_id
     if report.comment_id:
@@ -210,7 +212,7 @@ async def resolve_report(
     community_id = (await _find(db, Post, post_id)).community_id if post_id else None
     await _require_moderator(db, current_user, community_id)
 
-    await _close_reports(
+    closed = await _close_reports(
         db,
         current_user,
         action,
@@ -218,6 +220,19 @@ async def resolve_report(
         comment_id=report.comment_id,
         reported_user=report.reported_user,
     )
+    if closed:  # another moderator may have decided first
+        kind = "comment" if report.comment_id else "post" if report.post_id else "user"
+        db.add(
+            ModAction(
+                moderator_id=current_user.id,
+                community_id=community_id,
+                action_type=f"keep_{kind}",
+                target_post=report.post_id,
+                target_comment=report.comment_id,
+                target_user=report.reported_user,
+                reason=reason,
+            )
+        )
     return {"message": f"Report {action}"}
 
 

@@ -51,7 +51,13 @@ const ACTION_TEXT: Record<string, string> = {
   lock_comment: "locked a comment by",
   ban_user: "banned",
   unban_user: "unbanned",
+  keep_post: "kept a post by",
+  keep_comment: "kept a comment by",
+  keep_user: "dismissed a report about",
 };
+
+// These change nothing, so a lock or ban made before them is still in force.
+const NO_EFFECT = ["pin_post", "keep_post", "keep_user"];
 
 const UNDO: Record<string, string> = { lock_post: "unlock_post", ban_user: "unban_user" };
 
@@ -61,7 +67,7 @@ function findUndoable(log: ModAction[]) {
   const undoable = new Set<string>();
   for (const entry of log) {
     const target = entry.target_post ?? entry.target_user;
-    if (!target || entry.action_type === "pin_post" || seen.has(target)) continue;
+    if (!target || NO_EFFECT.includes(entry.action_type) || seen.has(target)) continue;
     seen.add(target);
     if (entry.action_type in UNDO) undoable.add(entry.id);
   }
@@ -167,7 +173,7 @@ function QueueItem({ item, isStaff, busy, run }: { item: ReportedItem; isStaff: 
           </button>
         )}
         <button
-          onClick={() => run(() => dismissReport(item.report_id))}
+          onClick={() => run(() => dismissReport(item.report_id, reason))}
           disabled={busy}
           className={`${BUTTON} ml-auto hover:border-emerald-500 hover:text-emerald-400`}
         >

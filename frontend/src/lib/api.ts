@@ -251,9 +251,9 @@ export async function getReviewQueue() {
   return data;
 }
 
-export async function dismissReport(reportId: string) {
+export async function dismissReport(reportId: string, reason: string) {
   const { data } = await api.put(`/api/reports/${reportId}/resolve`, null, {
-    params: { action: "dismissed" },
+    params: { action: "dismissed", reason },
   });
   return data;
 }

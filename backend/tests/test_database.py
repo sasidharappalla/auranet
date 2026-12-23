@@ -216,6 +216,10 @@ def test_review_queue_groups_reports_and_closes_them_together() -> None:
         url = f"/api/reports/{items[0]['report_id']}/resolve?action=dismissed"
         assert (await client.put(url, headers=first)).status_code == 403
         assert (await client.put(url, headers=owner)).status_code == 200
+        # The decision is logged once, even if two moderators press Keep.
+        assert (await client.put(url, headers=owner)).status_code == 200
+        log = (await client.get("/api/mod/actions", headers=owner)).json()
+        assert [(e["action_type"], e["target_post"]) for e in log] == [("keep_post", post)]
         # Removing the comment closes the report about it.
         assert await moderate(client, owner, "remove_comment", target_comment=comment) == 201
         assert (await client.get("/api/reports", headers=owner)).json() == []
