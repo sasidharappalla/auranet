@@ -1,7 +1,7 @@
 """Pydantic request/response schemas for API validation."""
 
 from datetime import datetime
-from typing import Optional
+from typing import Literal, Optional
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -230,7 +230,9 @@ class ReportCreate(BaseModel):
     post_id: Optional[UUID] = None
     comment_id: Optional[UUID] = None
     reported_user: Optional[UUID] = None
-    reason: str
+    reason: Literal[
+        "spam", "harassment", "hate", "nsfw", "copyright", "misinformation", "other"
+    ]
     description: str = ""
 
 
@@ -252,7 +254,10 @@ class ReportResponse(BaseModel):
 
 
 class ModActionCreate(BaseModel):
-    action_type: str
+    action_type: Literal[
+        "remove_post", "lock_post", "unlock_post", "pin_post",
+        "remove_comment", "lock_comment", "ban_user", "unban_user",
+    ]
     target_post: Optional[UUID] = None
     target_comment: Optional[UUID] = None
     target_user: Optional[UUID] = None

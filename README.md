@@ -60,7 +60,7 @@ The platform uses an **event-driven architecture** with RabbitMQ message queues 
 - **Event-driven image scoring** via RabbitMQ, with a mock scorer by default
 - **Separate Python worker**, so posting an image never waits for scoring
 - **Time-decay hot-ranking** in a PostgreSQL view
-- **Moderation tools** — reports, post and comment removal, locking, bans and an audit log
+- **Moderation API** — anyone can report a post or comment; community owners and moderators remove, lock and pin content in their own community; site staff can ban accounts; every action goes in an audit log
 
 ### Data & Infrastructure
 - **Soft-delete patterns** preserving data integrity across the platform

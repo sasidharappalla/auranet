@@ -7,7 +7,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.database import get_db
 from app.models import User
 from app.schemas import UserRegister, UserLogin, UserResponse, TokenResponse
-from app.auth import hash_password, verify_password, create_access_token, get_current_user
+from app.auth import (
+    create_access_token, get_current_user, hash_password, require_active, verify_password,
+)
 
 router = APIRouter(prefix="/api/users", tags=["users"])
 
@@ -43,6 +45,7 @@ async def login(payload: UserLogin, db: AsyncSession = Depends(get_db)):
 
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    require_active(user)
 
     token = create_access_token(str(user.id))
     return TokenResponse(

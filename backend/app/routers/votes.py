@@ -27,7 +27,9 @@ async def vote_on_post(
     """
     # Verify post exists, and lock it so simultaneous votes are counted one at a time
     post_result = await db.execute(
-        select(Post).where(Post.id == post_id).with_for_update(key_share=True)
+        select(Post)
+        .where(Post.id == post_id, Post.is_deleted == False)
+        .with_for_update(key_share=True)
     )
     post = post_result.scalar_one_or_none()
     if not post:

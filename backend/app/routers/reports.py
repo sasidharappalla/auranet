@@ -1,9 +1,11 @@
 """Report and content moderation endpoints."""
 
+from datetime import datetime, timezone
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
@@ -12,6 +14,47 @@ from app.schemas import ReportCreate, ReportResponse, ModActionCreate, ModAction
 from app.auth import get_current_user
 
 router = APIRouter(prefix="/api", tags=["reports", "moderation"])
+
+STAFF_ROLES = ("admin", "moderator")
+
+# Each action sets one field on its target.
+POST_ACTIONS = {
+    "remove_post": ("is_deleted", True),
+    "lock_post": ("is_locked", True),
+    "unlock_post": ("is_locked", False),
+    "pin_post": ("is_pinned", True),
+}
+COMMENT_ACTIONS = {
+    "remove_comment": ("is_deleted", True),
+    "lock_comment": ("is_locked", True),
+}
+USER_ACTIONS = {
+    "ban_user": ("status", "banned"),
+    "unban_user": ("status", "active"),
+}
+
+
+async def _require_moderator(db: AsyncSession, user: User, community_id: UUID | None) -> None:
+    """Allow site staff, or the owner and moderators of this community."""
+    if user.role in STAFF_ROLES:
+        return
+    if community_id:
+        role = await db.scalar(
+            select(CommunityMember.role).where(
+                CommunityMember.user_id == user.id,
+                CommunityMember.community_id == community_id,
+            )
+        )
+        if role in ("owner", "moderator"):
+            return
+    raise HTTPException(status_code=403, detail="Not authorized")
+
+
+async def _find(db: AsyncSession, model: type, target_id: UUID | None):
+    target = await db.get(model, target_id) if target_id else None
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"{model.__name__} not found")
+    return target
 
 
 # ── Reports ────────────────────────────────────────────────
@@ -59,27 +102,15 @@ async def list_reports(
     current_user: User = Depends(get_current_user),
 ):
     """List reports (mod-only). Optionally filter by community."""
-    # Check user is a moderator or admin
-    if current_user.role not in ("admin", "moderator"):
-        # Check if they're a community mod
-        if community_id:
-            member_result = await db.execute(
-                select(CommunityMember).where(
-                    CommunityMember.user_id == current_user.id,
-                    CommunityMember.community_id == community_id,
-                    CommunityMember.role.in_(["moderator", "owner"]),
-                )
-            )
-            if not member_result.scalar_one_or_none():
-                raise HTTPException(status_code=403, detail="Not authorized")
-        else:
-            raise HTTPException(status_code=403, detail="Not authorized")
+    await _require_moderator(db, current_user, community_id)
 
     query = select(Report).where(Report.status == status_filter)
     if community_id:
-        # Filter reports for posts in this community
-        query = query.join(Post, Report.post_id == Post.id, isouter=True).where(
-            Post.community_id == community_id
+        # A reported comment belongs to the community of its post.
+        query = (
+            query.outerjoin(Comment, Report.comment_id == Comment.id)
+            .join(Post, Post.id == func.coalesce(Comment.post_id, Report.post_id))
+            .where(Post.community_id == community_id)
         )
     query = query.order_by(Report.created_at.desc()).limit(limit)
 
@@ -91,18 +122,21 @@ async def list_reports(
 @router.put("/reports/{report_id}/resolve")
 async def resolve_report(
     report_id: UUID,
-    action: str = "dismissed",
+    action: Literal["resolved", "dismissed"] = "dismissed",
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
     """Resolve a report (mod-only)."""
-    result = await db.execute(select(Report).where(Report.id == report_id))
-    report = result.scalar_one_or_none()
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found")
+    report = await _find(db, Report, report_id)
+    post_id = report.post_id
+    if report.comment_id:
+        post_id = (await _find(db, Comment, report.comment_id)).post_id
+    community_id = (await _find(db, Post, post_id)).community_id if post_id else None
+    await _require_moderator(db, current_user, community_id)
 
-    report.status = action  # "resolved" or "dismissed"
+    report.status = action
     report.reviewed_by = current_user.id
+    report.reviewed_at = datetime.now(timezone.utc)
     await db.flush()
     return {"message": f"Report {action}"}
 
@@ -115,58 +149,32 @@ async def create_mod_action(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """Perform a moderation action (remove post, lock, pin, ban user, etc.)."""
-    # Execute the action
-    if payload.action_type == "remove_post" and payload.target_post:
-        post_result = await db.execute(select(Post).where(Post.id == payload.target_post))
-        post = post_result.scalar_one_or_none()
-        if post:
-            post.is_deleted = True
+    """Perform a moderation action and record it in the audit log.
 
-    elif payload.action_type == "lock_post" and payload.target_post:
-        post_result = await db.execute(select(Post).where(Post.id == payload.target_post))
-        post = post_result.scalar_one_or_none()
-        if post:
-            post.is_locked = True
-
-    elif payload.action_type == "unlock_post" and payload.target_post:
-        post_result = await db.execute(select(Post).where(Post.id == payload.target_post))
-        post = post_result.scalar_one_or_none()
-        if post:
-            post.is_locked = False
-
-    elif payload.action_type == "pin_post" and payload.target_post:
-        post_result = await db.execute(select(Post).where(Post.id == payload.target_post))
-        post = post_result.scalar_one_or_none()
-        if post:
-            post.is_pinned = True
-
-    elif payload.action_type == "remove_comment" and payload.target_comment:
-        comment_result = await db.execute(select(Comment).where(Comment.id == payload.target_comment))
-        comment = comment_result.scalar_one_or_none()
-        if comment:
-            comment.is_deleted = True
-            comment.content = "[removed by moderator]"
-
-    elif payload.action_type == "lock_comment" and payload.target_comment:
-        comment_result = await db.execute(select(Comment).where(Comment.id == payload.target_comment))
-        comment = comment_result.scalar_one_or_none()
-        if comment:
-            comment.is_locked = True
-
-    elif payload.action_type == "ban_user" and payload.target_user:
-        user_result = await db.execute(select(User).where(User.id == payload.target_user))
-        user = user_result.scalar_one_or_none()
-        if user:
-            user.status = "banned"
-
-    # Log the mod action
+    Community moderators act inside their own community. Bans cover the whole
+    site, so only site staff can use them.
+    """
+    action = payload.action_type
     community_id = None
-    if payload.target_post:
-        post_result = await db.execute(select(Post).where(Post.id == payload.target_post))
-        post = post_result.scalar_one_or_none()
-        if post:
-            community_id = post.community_id
+    if action in POST_ACTIONS:
+        target = await _find(db, Post, payload.target_post)
+        community_id = target.community_id
+        field, value = POST_ACTIONS[action]
+    elif action in COMMENT_ACTIONS:
+        target = await _find(db, Comment, payload.target_comment)
+        community_id = (await _find(db, Post, target.post_id)).community_id
+        field, value = COMMENT_ACTIONS[action]
+    else:
+        target = await _find(db, User, payload.target_user)
+        field, value = USER_ACTIONS[action]
+
+    await _require_moderator(db, current_user, community_id)
+    if action == "ban_user" and target.role in STAFF_ROLES:
+        raise HTTPException(status_code=403, detail="Staff accounts cannot be banned")
+
+    setattr(target, field, value)
+    if action == "remove_comment":
+        target.content = "[removed by moderator]"
 
     mod_action = ModAction(
         moderator_id=current_user.id,
@@ -189,7 +197,9 @@ async def list_mod_actions(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    """List moderation audit log."""
+    """List the moderation audit log (mod-only)."""
+    await _require_moderator(db, current_user, community_id)
+
     query = select(ModAction)
     if community_id:
         query = query.where(ModAction.community_id == community_id)

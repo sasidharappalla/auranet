@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
-from app.models import Community, User
+from app.models import Community, CommunityMember, User
 from app.schemas import CommunityCreate, CommunityResponse
 from app.auth import get_current_user
 
@@ -42,7 +42,9 @@ async def create_community(
         name=payload.name,
         description=payload.description,
         creator_id=current_user.id,
+        member_count=1,
     )
     db.add(community)
     await db.flush()
+    db.add(CommunityMember(user_id=current_user.id, community_id=community.id, role="owner"))
     return CommunityResponse.model_validate(community)

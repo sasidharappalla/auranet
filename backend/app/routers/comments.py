@@ -55,7 +55,9 @@ def _build_comment_tree(comments: list[Comment]) -> list[CommentResponse]:
 @router.get("/", response_model=list[CommentResponse])
 async def get_comments(post_id: UUID, db: AsyncSession = Depends(get_db)):
     """Return the full nested comment tree for a post."""
-    post_result = await db.execute(select(Post).where(Post.id == post_id))
+    post_result = await db.execute(
+        select(Post).where(Post.id == post_id, Post.is_deleted == False)
+    )
     if not post_result.scalar_one_or_none():
         raise HTTPException(status_code=404, detail="Post not found")
 
@@ -78,7 +80,9 @@ async def create_comment(
     current_user: User = Depends(get_current_user),
 ):
     """Create a top-level or nested reply comment."""
-    post_result = await db.execute(select(Post).where(Post.id == post_id))
+    post_result = await db.execute(
+        select(Post).where(Post.id == post_id, Post.is_deleted == False)
+    )
     post = post_result.scalar_one_or_none()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
