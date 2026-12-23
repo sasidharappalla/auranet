@@ -27,19 +27,9 @@ async def search_all(
 
     if type in ("all", "posts"):
         post_query = text("""
-            SELECT p.*, u.username as author_username, u.avatar_url as author_avatar,
-                   c.name as community_name,
-                   COALESCE(SUM(CASE WHEN v.vote_direction = 1 THEN 1 ELSE 0 END), 0) as upvotes,
-                   COALESCE(SUM(CASE WHEN v.vote_direction = -1 THEN 1 ELSE 0 END), 0) as downvotes,
-                   (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) as comment_count
-            FROM posts p
-            LEFT JOIN users u ON p.user_id = u.id
-            LEFT JOIN communities c ON p.community_id = c.id
-            LEFT JOIN votes v ON v.post_id = p.id
-            WHERE p.is_deleted = false
-              AND (p.title ILIKE '%' || :q || '%' OR p.body ILIKE '%' || :q || '%')
-            GROUP BY p.id, u.username, u.avatar_url, c.name
-            ORDER BY p.score DESC
+            SELECT * FROM hot_posts
+            WHERE title ILIKE '%' || :q || '%' OR body ILIKE '%' || :q || '%'
+            ORDER BY score DESC
             LIMIT :limit
         """)
         result = await db.execute(post_query, {"q": q, "limit": limit})

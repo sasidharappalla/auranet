@@ -15,40 +15,40 @@ from app.auth import get_current_user
 router = APIRouter(prefix="/api/posts/{post_id}/comments", tags=["comments"])
 
 
-def _build_comment_tree(
-    comments: list[Comment], parent_id=None
-) -> list[CommentResponse]:
-    """Recursively build a nested comment tree from a flat list."""
-    tree = []
+def _build_comment_tree(comments: list[Comment]) -> list[CommentResponse]:
+    """Build a nested comment tree from a flat list in one pass."""
+    nodes = {}
     for comment in comments:
-        if comment.parent_comment_id == parent_id:
-            replies = _build_comment_tree(comments, parent_id=comment.id)
+        content = comment.content
+        author_username = comment.author.username if comment.author else None
+        author_avatar = comment.author.avatar_url if comment.author else None
 
-            content = comment.content
-            author_username = comment.author.username if comment.author else None
-            author_avatar = comment.author.avatar_url if comment.author else None
+        if comment.is_deleted:
+            content = "[deleted]"
+            author_username = "[deleted]"
+            author_avatar = None
 
-            if comment.is_deleted:
-                content = "[deleted]"
-                author_username = "[deleted]"
-                author_avatar = None
+        nodes[comment.id] = CommentResponse(
+            id=comment.id,
+            post_id=comment.post_id,
+            user_id=comment.user_id,
+            parent_comment_id=comment.parent_comment_id,
+            content=content,
+            score=comment.score,
+            is_edited=comment.is_edited,
+            is_deleted=comment.is_deleted,
+            created_at=comment.created_at,
+            author_username=author_username,
+            author_avatar=author_avatar,
+            replies=[],
+        )
 
-            tree.append(
-                CommentResponse(
-                    id=comment.id,
-                    post_id=comment.post_id,
-                    user_id=comment.user_id,
-                    parent_comment_id=comment.parent_comment_id,
-                    content=content,
-                    score=comment.score,
-                    is_edited=comment.is_edited,
-                    is_deleted=comment.is_deleted,
-                    created_at=comment.created_at,
-                    author_username=author_username,
-                    author_avatar=author_avatar,
-                    replies=replies,
-                )
-            )
+    tree = []
+    for node in nodes.values():
+        if node.parent_comment_id is None:
+            tree.append(node)
+        elif node.parent_comment_id in nodes:
+            nodes[node.parent_comment_id].replies.append(node)
     return tree
 
 
@@ -67,7 +67,7 @@ async def get_comments(post_id: UUID, db: AsyncSession = Depends(get_db)):
     )
     comments = result.scalars().all()
 
-    return _build_comment_tree(list(comments), parent_id=None)
+    return _build_comment_tree(list(comments))
 
 
 @router.post("/", response_model=CommentResponse, status_code=status.HTTP_201_CREATED)

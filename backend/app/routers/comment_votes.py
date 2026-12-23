@@ -22,8 +22,10 @@ async def vote_on_comment(
     current_user: User = Depends(get_current_user),
 ):
     """Upvote (+1), downvote (-1), or remove vote (0) on a comment."""
-    # Verify comment exists
-    comment_result = await db.execute(select(Comment).where(Comment.id == comment_id))
+    # Verify comment exists, and lock it so simultaneous votes are counted one at a time
+    comment_result = await db.execute(
+        select(Comment).where(Comment.id == comment_id).with_for_update(key_share=True)
+    )
     comment = comment_result.scalar_one_or_none()
     if not comment:
         raise HTTPException(status_code=404, detail="Comment not found")

@@ -141,13 +141,15 @@ async def get_hot_posts(
     """Fetch the hot-ranked feed using the time-decay algorithm."""
     if community:
         query = text(
-            "SELECT * FROM hot_posts WHERE community_name = :community LIMIT :limit OFFSET :offset"
+            "SELECT * FROM hot_posts WHERE community_name = :community ORDER BY hot_rank DESC LIMIT :limit OFFSET :offset"
         )
         result = await db.execute(
             query, {"community": community, "limit": limit, "offset": offset}
         )
     else:
-        query = text("SELECT * FROM hot_posts LIMIT :limit OFFSET :offset")
+        query = text(
+            "SELECT * FROM hot_posts ORDER BY hot_rank DESC LIMIT :limit OFFSET :offset"
+        )
         result = await db.execute(query, {"limit": limit, "offset": offset})
     rows = result.mappings().all()
 

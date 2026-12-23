@@ -210,38 +210,28 @@ CREATE TABLE post_drafts (
 CREATE INDEX idx_drafts_user ON post_drafts(user_id);
 
 -- ── Hot Feed View (Time-Decay Ranking) ────────────────────
+-- Ranks by posts.score, which the vote endpoint keeps up to date, so listing a
+-- page never re-counts every vote. The counts are subqueries so that Postgres
+-- runs them only for the rows a page returns. DATE_PART returns a float, which is
+-- several times faster here than EXTRACT's exact numeric. Callers add their own ORDER BY.
 CREATE OR REPLACE VIEW hot_posts AS
 SELECT
     p.*,
     u.username AS author_username,
     u.avatar_url AS author_avatar,
     c.name AS community_name,
-    COALESCE(v.upvotes, 0) AS upvotes,
-    COALESCE(v.downvotes, 0) AS downvotes,
-    COALESCE(cm.comment_count, 0) AS comment_count,
-    (COALESCE(v.upvotes, 0) - COALESCE(v.downvotes, 0))::FLOAT
+    (SELECT COUNT(*) FROM votes v WHERE v.post_id = p.id AND v.vote_direction = 1)  AS upvotes,
+    (SELECT COUNT(*) FROM votes v WHERE v.post_id = p.id AND v.vote_direction = -1) AS downvotes,
+    (SELECT COUNT(*) FROM comments cm WHERE cm.post_id = p.id) AS comment_count,
+    COALESCE(p.score, 0)
         / POWER(
-            EXTRACT(EPOCH FROM (NOW() - p.created_at)) / 3600.0 + 2,
+            DATE_PART('epoch', NOW() - p.created_at) / 3600.0 + 2,
             1.8
           ) AS hot_rank
 FROM posts p
 JOIN users u ON p.user_id = u.id
 JOIN communities c ON p.community_id = c.id
-LEFT JOIN (
-    SELECT
-        post_id,
-        COUNT(*) FILTER (WHERE vote_direction = 1)  AS upvotes,
-        COUNT(*) FILTER (WHERE vote_direction = -1) AS downvotes
-    FROM votes
-    GROUP BY post_id
-) v ON v.post_id = p.id
-LEFT JOIN (
-    SELECT post_id, COUNT(*) AS comment_count
-    FROM comments
-    GROUP BY post_id
-) cm ON cm.post_id = p.id
-WHERE p.is_deleted = FALSE
-ORDER BY hot_rank DESC;
+WHERE p.is_deleted = FALSE;
 
 -- ── Seed data ─────────────────────────────────────────────
 INSERT INTO communities (name, description, rules) VALUES

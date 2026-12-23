@@ -8,5 +8,8 @@ TEST_ENV = {
     "JWT_SECRET": "test-jwt-secret-with-sufficient-length",
 }
 
+if os.environ.get("TEST_DATABASE_URL"):
+    os.environ["DATABASE_URL"] = os.environ["TEST_DATABASE_URL"]
+
 for name, value in TEST_ENV.items():
     os.environ.setdefault(name, value)

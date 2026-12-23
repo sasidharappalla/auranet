@@ -25,8 +25,10 @@ async def vote_on_post(
     Upvote (+1), downvote (-1), or remove vote (0) on a post.
     Prevents double-voting via the UNIQUE constraint.
     """
-    # Verify post exists
-    post_result = await db.execute(select(Post).where(Post.id == post_id))
+    # Verify post exists, and lock it so simultaneous votes are counted one at a time
+    post_result = await db.execute(
+        select(Post).where(Post.id == post_id).with_for_update(key_share=True)
+    )
     post = post_result.scalar_one_or_none()
     if not post:
         raise HTTPException(status_code=404, detail="Post not found")
